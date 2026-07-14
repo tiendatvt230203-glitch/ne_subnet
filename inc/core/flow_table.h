@@ -46,7 +46,6 @@ int flow_table_get_wan(struct flow_table *ft,
                        uint16_t src_port, uint16_t dst_port,
                        uint8_t protocol, uint32_t pkt_len);
 
-
 int flow_table_get_wan_profile(struct flow_table *ft,
                                 uint32_t src_ip, uint32_t dst_ip,
                                 uint16_t src_port, uint16_t dst_port,

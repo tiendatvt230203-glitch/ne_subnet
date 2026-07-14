@@ -5,7 +5,7 @@
 #include "../../inc/core/config.h"
 
 #define DIAG_TBL_N     12
-/* "!" + "255.255.255.255/32" + NUL */
+
 #define DIAG_CIDR_LEN  24
 
 static void tbl_hline(const int *w, int n) {
@@ -26,12 +26,18 @@ static void tbl_row(const int *w, int n, const char *cols[]) {
     fputc('\n', stderr);
 }
 
+static void policy_crypto_label(const struct crypto_policy *cp, char *out, size_t outsz) {
+    if (cp->action == POLICY_ACTION_BYPASS) {
+        snprintf(out, outsz, "bypass");
+        return;
+    }
+    snprintf(out, outsz, "gcm-256");
+}
+
 static const char *policy_action_name(int action) {
     switch (action) {
     case POLICY_ACTION_BYPASS: return "bypass";
     case POLICY_ACTION_ENCRYPT_L2: return "L2";
-    case POLICY_ACTION_ENCRYPT_L3: return "L3";
-    case POLICY_ACTION_ENCRYPT_L4: return "L4";
     default: return "?";
     }
 }
@@ -95,20 +101,6 @@ static void policy_cidr_field(char *out, size_t outsz, int any, int negate,
         snprintf(out, outsz, "!%.*s", (int)(outsz > 2 ? outsz - 2 : 0), cidr);
     else
         snprintf(out, outsz, "%.*s", (int)(outsz > 1 ? outsz - 1 : 0), cidr);
-}
-
-static void policy_crypto_label(const struct crypto_policy *cp, char *out, size_t outsz) {
-    if (cp->action == POLICY_ACTION_BYPASS) {
-        snprintf(out, outsz, "bypass");
-        return;
-    }
-    if (cp->crypto_mode == CRYPTO_MODE_PQC) {
-        snprintf(out, outsz, "pqc");
-        return;
-    }
-    snprintf(out, outsz, "%s-%u",
-             cp->crypto_mode == CRYPTO_MODE_GCM ? "gcm" : "ctr",
-             (unsigned)cp->aes_bits);
 }
 
 static void fmt_subnet(char *out, size_t outsz, const struct local_config *loc) {

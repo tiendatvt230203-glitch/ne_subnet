@@ -19,8 +19,6 @@
 #include "interface.h"
 #include "main_diag.h"
 #include "profile_iface_xdp.h"
-#include "pqc_handshake.h"
-#include "traffic_crypto.h"
 #define NOTIFY_CHANNEL "xdp_start"
 #define MAX_ACTIVE_PROFILE_IDS 32
 
@@ -121,7 +119,6 @@ static int parse_startup_profile_id(int argc, char **argv, int *out_id) {
     return 0;
 }
 
-/* 1 = newly added, 0 = already in set, -1 = error (set full) */
 static int active_ids_add(int *active_ids, int *active_id_count, int id) {
     for (int i = 0; i < *active_id_count; i++) {
         if (active_ids[i] == id)
@@ -247,10 +244,7 @@ static int policy_fields_equal(const struct crypto_policy *a,
            a->src_net == b->src_net &&
            a->src_mask == b->src_mask &&
            a->dst_net == b->dst_net &&
-           a->dst_mask == b->dst_mask &&
-           a->crypto_mode == b->crypto_mode &&
-           a->aes_bits == b->aes_bits &&
-           memcmp(a->key, b->key, AES_KEY_LEN) == 0;
+           a->dst_mask == b->dst_mask;
 }
 
 static const struct crypto_policy *policy_by_db_id(const struct app_config *cfg,
@@ -339,12 +333,7 @@ static int profile_db_unchanged(const struct profile_config *old,
         old->policy_count != new->policy_count ||
         old->local_count != new->local_count ||
         old->wan_count != new->wan_count ||
-        strcmp(old->name, new->name) != 0 ||
-        strcmp(old->local_identity_fingerprint, new->local_identity_fingerprint) != 0 ||
-        strcmp(old->peer_fingerprint, new->peer_fingerprint) != 0 ||
-        old->pqc_is_initiator != new->pqc_is_initiator ||
-        old->has_pqc_identity != new->has_pqc_identity ||
-        strcmp(old->pqc_peer_pub, new->pqc_peer_pub) != 0)
+        strcmp(old->name, new->name) != 0)
         return 0;
 
     for (int i = 0; i < old->policy_count; i++) {
@@ -397,11 +386,7 @@ static int config_db_unchanged(const struct app_config *old,
         old->policy_count != new->policy_count ||
         old->profile_count != new->profile_count ||
         old->crypto_enabled != new->crypto_enabled ||
-        old->encrypt_layer != new->encrypt_layer ||
-        old->fake_protocol != new->fake_protocol ||
         old->fake_ethertype_ipv4 != new->fake_ethertype_ipv4 ||
-        old->crypto_mode != new->crypto_mode ||
-        old->aes_bits != new->aes_bits ||
         memcmp(old->crypto_key, new->crypto_key, AES_KEY_LEN) != 0 ||
         strcmp(old->bpf_file, new->bpf_file) != 0 ||
         strcmp(old->bpf_wan_file, new->bpf_wan_file) != 0)
@@ -459,7 +444,6 @@ static int profiles_fully_unchanged(const struct app_config *old,
     return 1;
 }
 
-/* LAN/WAN rows from Postgres unchanged (client MAC is not stored in DB). */
 static int lan_wan_db_unchanged(const struct app_config *old,
                                 const struct app_config *new)
 {
@@ -483,7 +467,6 @@ static int lan_wan_db_unchanged(const struct app_config *old,
     return 1;
 }
 
-/* Same ifnames; only WAN window tuning changed — no policy/profile traffic change. */
 static int runtime_tuning_only_change(const struct app_config *old,
                                       const struct app_config *new)
 {
@@ -751,7 +734,6 @@ static int runtime_stop_forwarder(struct runtime_state *rt) {
     return 0;
 }
 
-
 static int load_profile_and_run(struct runtime_state *rt,
                                 int *active_ids,
                                 int *active_id_count,
@@ -762,7 +744,6 @@ static int load_profile_and_run(struct runtime_state *rt,
     int added = active_ids_add(active_ids, active_id_count, profile_id);
     if (added < 0)
         return -1;
-    /* Even if profile is already active, force rebuild to apply DB updates. */
     if (apply_active_configs(rt, active_ids, *active_id_count, profile_id) != 0) {
         if (added == 1)
             active_ids_remove(active_ids, active_id_count, profile_id);
@@ -806,11 +787,7 @@ static int handle_profile_notify(struct runtime_state *rt,
 
 int main(int argc, char **argv) {
     setbuf(stderr, NULL);
-    if (trf_pqc_init_global() != TRF_PQC_OK) {
-        fprintf(stderr, "[FATAL] trf_pqc_init_global failed\n");
-        return 1;
-    }
-    sig_pqc_load_keys_from_disk();
+    fprintf(stderr, "[CRYPTO] isolation: L2 AES-GCM-256 + bypass only (fixed key)\n");
     if (argc == 2 && (strcmp(argv[1], "-h") == 0 || strcmp(argv[1], "--help") == 0)) {
         usage(argv[0]);
         return 0;
@@ -888,7 +865,7 @@ int main(int argc, char **argv) {
 
     fprintf(stderr, "[DAEMON] listening %s — use %s -id <id>\n", NOTIFY_CHANNEL, argv[0]);
 
-    /* forwarder is ~585 KiB; keep runtime off the main-thread stack (avoids segfault on small stacks). */
+    
     struct runtime_state *rt = calloc(1, sizeof(*rt));
     if (!rt) {
         fprintf(stderr, "[FATAL] out of memory for runtime state\n");
@@ -957,6 +934,5 @@ int main(int argc, char **argv) {
     }
     free(rt);
     PQfinish(listen_conn);
-    trf_pqc_cleanup();
     return 0;
 }

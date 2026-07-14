@@ -7,7 +7,7 @@ struct app_config;
 
 void main_diag_log_db_apply(const struct app_config *cfg, int trigger_profile_id,
                             const struct app_config *prev_cfg);
-/* DB notify when only policies/profiles changed. */
+
 void main_diag_log_db_policy_apply(const struct app_config *cfg, int trigger_profile_id,
                                    const struct app_config *prev_cfg);
 void main_diag_log_no_update(int trigger_profile_id, const struct app_config *cfg);

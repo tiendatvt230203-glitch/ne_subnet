@@ -8,8 +8,6 @@
 #include <arpa/inet.h>
 #include <libpq-fe.h>
 #include <strings.h>
-#include <openssl/sha.h>
-#include "../inc/crypto/pqc_handshake.h"
 
 static int str_is_any(const char *v) {
     if (!v) return 1;
@@ -67,77 +65,17 @@ static uint8_t parse_protocol_name(const char *v) {
 
 #define NE_KEY_WIRE_MAP_MAX 64
 
-struct ne_key_wire_entry {
-    uint8_t key[AES_KEY_LEN];
-    int key_len;
-    int wire_id;
-    int valid;
-};
-
-static int alloc_wire_policy_id(int db_row_id, uint8_t *used);
-
-static int ne_wire_id_for_encrypt_key(struct ne_key_wire_entry *map, int map_sz,
-                                      uint8_t *wire_used,
-                                      const uint8_t *key, int key_len,
-                                      int db_policy_id) {
-    if (!key || key_len <= 0)
-        return alloc_wire_policy_id(db_policy_id, wire_used);
-
-    for (int i = 0; i < map_sz; i++) {
-        if (!map[i].valid)
-            continue;
-        if (map[i].key_len == key_len && memcmp(map[i].key, key, (size_t)key_len) == 0)
-            return map[i].wire_id;
-    }
-
-    int wire_id = alloc_wire_policy_id(db_policy_id, wire_used);
-    if (wire_id < 0)
-        return -1;
-
-    for (int i = 0; i < map_sz; i++) {
-        if (!map[i].valid) {
-            map[i].valid = 1;
-            map[i].wire_id = wire_id;
-            map[i].key_len = key_len;
-            memcpy(map[i].key, key, (size_t)key_len);
-            return wire_id;
-        }
-    }
-    return wire_id;
-}
-
-static int alloc_wire_policy_id(int db_row_id, uint8_t *used) {
-    if (db_row_id >= 1 && db_row_id <= 255 && !used[(size_t)db_row_id]) {
-        used[(size_t)db_row_id] = 1;
-        return db_row_id;
-    }
-    for (int j = 1; j <= 255; j++) {
-        if (!used[(size_t)j]) {
-            used[(size_t)j] = 1;
-            if (db_row_id < 1 || db_row_id > 255)
-                fprintf(stderr,
-                        "[DB CRYPTO] policy db id=%d not in wire range 1..255; assigned wire id=%d\n",
-                        db_row_id, j);
-            else
-                fprintf(stderr,
-                        "[DB CRYPTO] policy db id=%d: wire id %d already in use; assigned wire id=%d\n",
-                        db_row_id, db_row_id, j);
-            return j;
-        }
-    }
-    return -1;
-}
-
 static int parse_action_name(const char *v) {
     if (!v) return POLICY_ACTION_BYPASS;
     if (strcasecmp(v, "bypass") == 0) return POLICY_ACTION_BYPASS;
     if (strcasecmp(v, "L2") == 0 || strcasecmp(v, "encrypt_l2") == 0 || strcasecmp(v, "encrypt l2") == 0)
         return POLICY_ACTION_ENCRYPT_L2;
-    if (strcasecmp(v, "L3") == 0 || strcasecmp(v, "encrypt_l3") == 0 || strcasecmp(v, "encrypt l3") == 0)
-        return POLICY_ACTION_ENCRYPT_L3;
-    if (strcasecmp(v, "L4") == 0 || strcasecmp(v, "encrypt_l4") == 0 || strcasecmp(v, "encrypt l4") == 0)
-        return POLICY_ACTION_ENCRYPT_L4;
-    return atoi(v);
+    if (strcasecmp(v, "L3") == 0 || strcasecmp(v, "L4") == 0 ||
+        strcasecmp(v, "encrypt_l3") == 0 || strcasecmp(v, "encrypt_l4") == 0) {
+        fprintf(stderr, "[DB] action '%s' coerced to L2\n", v);
+        return POLICY_ACTION_ENCRYPT_L2;
+    }
+    return POLICY_ACTION_BYPASS;
 }
 
 static int parse_cidr_any_or_negated(const char *v_in, int *any_out, int *neg_out,
@@ -236,56 +174,6 @@ static int ne_fill_nullable_list(const char *joined, int pq_null,
     return n;
 }
 
-static int ne_parse_method(const char *v, int pq_null, int *crypto_mode_out, int *aes_bits_out) {
-    if (pq_null || !v || !v[0]) {
-        *crypto_mode_out = CRYPTO_MODE_GCM;
-        *aes_bits_out = 128;
-        return 0;
-    }
-    if (strcasecmp(v, "aes-gcm-128") == 0) {
-        *crypto_mode_out = CRYPTO_MODE_GCM;
-        *aes_bits_out = 128;
-        return 0;
-    }
-    if (strcasecmp(v, "aes-gcm-256") == 0) {
-        *crypto_mode_out = CRYPTO_MODE_GCM;
-        *aes_bits_out = 256;
-        return 0;
-    }
-    if (strcasecmp(v, "aes-ctr-128") == 0) {
-        *crypto_mode_out = CRYPTO_MODE_CTR;
-        *aes_bits_out = 128;
-        return 0;
-    }
-    if (strcasecmp(v, "aes-ctr-256") == 0) {
-        *crypto_mode_out = CRYPTO_MODE_CTR;
-        *aes_bits_out = 256;
-        return 0;
-    }
-
-    if (strcasecmp(v, "pqc-gcm") == 0) {
-        *crypto_mode_out = CRYPTO_MODE_PQC;
-        *aes_bits_out = 256;
-        return 0;
-    }
-    /* BE validates method; default for unexpected values */
-    *crypto_mode_out = CRYPTO_MODE_GCM;
-    *aes_bits_out = 128;
-    return 0;
-}
-
-static void ne_fill_policy_key(const char *enc_key, int enc_null, int key_len_bytes, uint8_t *out) {
-    
-    memset(out, 0, AES_KEY_LEN);
-    if (enc_null || !enc_key || !enc_key[0])
-        return;
-    if (parse_hex_bytes_pub(enc_key, out, key_len_bytes) == 0)
-        return;
-    unsigned char md[SHA256_DIGEST_LENGTH];
-    SHA256((const unsigned char *)enc_key, strlen(enc_key), md);
-    memcpy(out, md, (size_t)key_len_bytes);
-}
-
 static void ne_cidr_buf_with_invert(char *buf, size_t bufsz, const char *tok, int invert_db) {
     int max_body = (int)((bufsz > 2) ? bufsz - 2 : 0);
     if (invert_db && tok[0] != '!')
@@ -304,28 +192,6 @@ static int find_local_index_by_ifname(const struct app_config *cfg, const char *
 static int find_wan_index_by_ifname(const struct app_config *cfg, const char *ifname) {
     for (int i = 0; i < cfg->wan_count; i++) {
         if (strcmp(cfg->wans[i].ifname, ifname) == 0) return i;
-    }
-    return -1;
-}
-
-
-static int db_pick_handshake_wan(const struct app_config *cfg,
-                                 char peer_ip[64], char *wan_ifname, size_t wan_sz)
-{
-    if (!cfg || !peer_ip || !wan_ifname || wan_sz == 0)
-        return -1;
-    peer_ip[0] = '\0';
-    wan_ifname[0] = '\0';
-    for (int i = 0; i < cfg->wan_count; i++) {
-        const struct wan_config *w = &cfg->wans[i];
-        if (w->dst_ip == 0)
-            continue;
-        struct in_addr addr;
-        addr.s_addr = w->dst_ip;
-        inet_ntop(AF_INET, &addr, peer_ip, 64);
-        strncpy(wan_ifname, w->ifname, wan_sz - 1);
-        wan_ifname[wan_sz - 1] = '\0';
-        return 0;
     }
     return -1;
 }
@@ -366,7 +232,6 @@ static void profile_append_wans_from_rows(struct app_config *cfg,
         }
     }
 }
-
 
 static int load_profiles_and_policies(struct app_config *cfg, PGconn *conn, int profile_id) {
     char id_str[32];
@@ -427,8 +292,7 @@ static int load_profiles_and_policies(struct app_config *cfg, PGconn *conn, int 
         "array_to_string(src_ip, ','), invert_src_ip, "
         "array_to_string(dst_ip, ','), invert_dst_ip, "
         "array_to_string(src_port, ','), "
-        "array_to_string(dst_port, ','), "
-        "method::text, encryption_key "
+        "array_to_string(dst_port, ',') "
         "FROM ne_policies WHERE profile_id = $1 ORDER BY priority ASC, id ASC",
         1, NULL, params, NULL, NULL, 0);
 
@@ -438,12 +302,6 @@ static int load_profiles_and_policies(struct app_config *cfg, PGconn *conn, int 
         return -1;
     }
 
-    uint8_t wire_id_used[256];
-    struct ne_key_wire_entry key_wire_map[NE_KEY_WIRE_MAP_MAX];
-    memset(wire_id_used, 0, sizeof(wire_id_used));
-    memset(key_wire_map, 0, sizeof(key_wire_map));
-    wire_id_used[0] = 1;
-
     int rows = PQntuples(res);
     for (int r = 0; r < rows; r++) {
         struct crypto_policy cp_base;
@@ -451,8 +309,11 @@ static int load_profiles_and_policies(struct app_config *cfg, PGconn *conn, int 
 
         int db_policy_id = atoi(PQgetvalue(res, r, 0));
         cp_base.db_id = db_policy_id;
+        cp_base.id = db_policy_id;
         cp_base.priority = atoi(PQgetvalue(res, r, 1));
         cp_base.action = parse_action_name(PQgetvalue(res, r, 2));
+        if (cp_base.action != POLICY_ACTION_BYPASS)
+            cp_base.action = POLICY_ACTION_ENCRYPT_L2;
 
         int proto_null = PQgetisnull(res, r, 3);
         cp_base.protocol = parse_protocol_name(proto_null ? NULL : PQgetvalue(res, r, 3));
@@ -463,114 +324,6 @@ static int load_profiles_and_policies(struct app_config *cfg, PGconn *conn, int 
         int invert_dst = (strcmp(PQgetvalue(res, r, 7), "t") == 0);
         const char *sport_joined = PQgetvalue(res, r, 8);
         const char *dport_joined = PQgetvalue(res, r, 9);
-        int method_null = PQgetisnull(res, r, 10);
-        const char *method_txt = method_null ? NULL : PQgetvalue(res, r, 10);
-        int enc_null = PQgetisnull(res, r, 11);
-        const char *enc_key = enc_null ? NULL : PQgetvalue(res, r, 11);
-
-        if (cp_base.action == POLICY_ACTION_BYPASS) {
-            cp_base.crypto_mode = CRYPTO_MODE_GCM;
-            cp_base.aes_bits = 128;
-            memset(cp_base.key, 0, sizeof(cp_base.key));
-            cp_base.id = 0;
-        } else {
-            (void)ne_parse_method(method_txt, method_null, &cp_base.crypto_mode, &cp_base.aes_bits);
-            if (cp_base.crypto_mode == CRYPTO_MODE_PQC) {
-                    char peer_ip[64];
-                    char wan_ifname[IF_NAMESIZE];
-                    if (db_pick_handshake_wan(cfg, peer_ip, wan_ifname, sizeof(wan_ifname)) != 0) {
-                        fprintf(stderr,
-                                "[DB-PQC] ERROR: Policy %d — no ne_wan row with dst_ip for handshake\n",
-                                db_policy_id);
-                    }
-
-                    char policy_id_str[32];
-                    snprintf(policy_id_str, sizeof(policy_id_str), "%d", db_policy_id);
-                    const char *pqc_params[1] = { policy_id_str };
-                    PGresult *peer_res = PQexecParams(conn,
-                        "SELECT local_identity_fingerprint, peer_pub, peer_fingerprint, is_initiator "
-                        "FROM pqc_identities WHERE policy_id = $1",
-                        1, NULL, pqc_params, NULL, NULL, 0);
-
-                    if (PQresultStatus(peer_res) == PGRES_TUPLES_OK && PQntuples(peer_res) > 0) {
-                        const char *local_fg = PQgetvalue(peer_res, 0, 0);
-                        const char *peer_pub = PQgetvalue(peer_res, 0, 1);
-                        const char *peer_fg = (PQnfields(peer_res) > 2) ? PQgetvalue(peer_res, 0, 2) : NULL;
-                        const char *is_init_str = (PQnfields(peer_res) > 3) ? PQgetvalue(peer_res, 0, 3) : NULL;
-                        bool is_init = true;
-                        if (is_init_str) {
-                            is_init = (is_init_str[0] == 't' || is_init_str[0] == '1' || is_init_str[0] == 'T');
-                        }
-
-                        int role_mode = PQC_ROLE_RESPONDER;
-                        if (PQC_USE_DYNAMIC_ROLE) {
-                            role_mode = PQC_ROLE_DYNAMIC;
-                        } else {
-                            role_mode = is_init ? PQC_ROLE_INITIATOR : PQC_ROLE_RESPONDER;
-                        }
-
-                        bool valid = true;
-                        if (!local_fg || strlen(local_fg) == 0) {
-                            fprintf(stderr, "[DB-PQC] ERROR: Policy %d missing local_identity_fingerprint\n", db_policy_id);
-                            valid = false;
-                        }
-                        if (!peer_pub || strlen(peer_pub) == 0) {
-                            fprintf(stderr, "[DB-PQC] ERROR: Policy %d missing peer_pub\n", db_policy_id);
-                            valid = false;
-                        }
-
-                        char *found_priv = NULL;
-                        char *found_pub = NULL;
-                        if (valid) {
-                            sig_pqc_find_identity(local_fg, &found_priv, &found_pub);
-                            if (!found_priv || !found_pub) {
-                                fprintf(stderr, "[DB-PQC] ERROR: Policy %d keys not in registry [%s]\n",
-                                        db_policy_id, local_fg);
-                                valid = false;
-                            }
-                        }
-                        if (valid && wan_ifname[0] != '\0' && peer_ip[0] != '\0') {
-                            int wire_id = alloc_wire_policy_id(db_policy_id, wire_id_used);
-                            if (wire_id < 0) {
-                                fprintf(stderr, "[DB CRYPTO] no free wire policy id for PQC policy %d\n",
-                                        db_policy_id);
-                                PQclear(peer_res);
-                                PQclear(res);
-                                return -1;
-                            }
-                            cp_base.id = wire_id;
-                            cp_base.aes_bits = 256;
-                            memset(cp_base.key, 0, sizeof(cp_base.key));
-                            sig_pqc_bind_policy(db_policy_id, p->id, role_mode, peer_ip,
-                                                local_fg, peer_fg, wan_ifname,
-                                                found_priv, found_pub, peer_pub);
-                        } else if (valid) {
-                            fprintf(stderr, "[DB-PQC] ERROR: Policy %d missing handshake WAN/IP\n", db_policy_id);
-                        }
-                    } else {
-                        fprintf(stderr, "[DB-PQC] ERROR: No pqc_identities for policy %d\n", db_policy_id);
-                    }
-                    PQclear(peer_res);
-            }
-            else {
-                if (cp_base.aes_bits != 256)
-                    cp_base.aes_bits = 128;
-                int key_len = (cp_base.aes_bits == 256) ? 32 : 16;
-                ne_fill_policy_key(enc_key, enc_null, key_len, cp_base.key);
-                {
-                    int wire_id = ne_wire_id_for_encrypt_key(key_wire_map, NE_KEY_WIRE_MAP_MAX,
-                                                            wire_id_used,
-                                                            cp_base.key, key_len,
-                                                            db_policy_id);
-                    if (wire_id < 0) {
-                        fprintf(stderr, "[DB CRYPTO] no free wire policy id (max 255 policies)\n");
-                        PQclear(res);
-                        return -1;
-                    }
-                    cp_base.id = wire_id;
-                }
-            }
-        }
 
         if (config_policy_db_id_taken(cfg, cp_base.db_id)) {
             fprintf(stderr,
@@ -805,57 +558,24 @@ static int db_load_wan_for_profile(PGconn *conn, struct app_config *cfg, int pro
 
 static int apply_crypto_derived_from_policies(struct app_config *cfg) {
     cfg->crypto_enabled = 0;
-    cfg->encrypt_layer = 0;
-    cfg->fake_protocol = 0;
     cfg->fake_ethertype_ipv4 = 0;
-    cfg->crypto_mode = CRYPTO_MODE_CTR;
-    cfg->aes_bits = 128;
     memset(cfg->crypto_key, 0, sizeof(cfg->crypto_key));
 
     if (cfg->policy_count <= 0)
         return 0;
 
-    int has_l2 = 0, has_l3 = 0, has_l4 = 0;
-    int first_key_pi = -1;
-
+    int has_l2 = 0;
     for (int pi = 0; pi < cfg->policy_count && pi < MAX_CRYPTO_POLICIES; pi++) {
-        const struct crypto_policy *cp = &cfg->policies[pi];
-        if (!cp) continue;
-        if (cp->action == POLICY_ACTION_ENCRYPT_L2) has_l2 = 1;
-        else if (cp->action == POLICY_ACTION_ENCRYPT_L3) has_l3 = 1;
-        else if (cp->action == POLICY_ACTION_ENCRYPT_L4) has_l4 = 1;
-
-        if (cp->action != POLICY_ACTION_BYPASS) {
-            int nonzero = 0;
-            for (int k = 0; k < AES_KEY_LEN; k++) {
-                if (cp->key[k] != 0) { nonzero = 1; break; }
-            }
-            if (nonzero && first_key_pi < 0)
-                first_key_pi = pi;
-        }
+        if (cfg->policies[pi].action == POLICY_ACTION_ENCRYPT_L2)
+            has_l2 = 1;
     }
 
-    cfg->crypto_enabled = (has_l2 || has_l3 || has_l4) ? 1 : 0;
+    cfg->crypto_enabled = has_l2 ? 1 : 0;
     if (cfg->crypto_enabled) {
-        if (has_l3 || has_l4) cfg->encrypt_layer = 3;
-        else if (has_l2) cfg->encrypt_layer = 2;
-        else cfg->encrypt_layer = 4;
-    }
-
-    if (cfg->crypto_enabled && first_key_pi >= 0) {
-        const struct crypto_policy *cp = &cfg->policies[first_key_pi];
-        cfg->crypto_mode = cp->crypto_mode;
-        cfg->aes_bits = (cp->aes_bits == 256) ? 256 : 128;
-        memcpy(cfg->crypto_key, cp->key, sizeof(cfg->crypto_key));
-    }
-
-    if (has_l3 || has_l4) {
-        cfg->fake_protocol = 99;
-    }
-    if (has_l2) {
+        if (config_fill_fixed_aes256_key(cfg->crypto_key) != 0)
+            return -1;
         cfg->fake_ethertype_ipv4 = (uint16_t)NE_L2_FAKE_ETHERTYPE;
     }
-
     return 0;
 }
 

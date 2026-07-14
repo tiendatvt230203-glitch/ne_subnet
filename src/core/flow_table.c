@@ -138,7 +138,6 @@ int flow_table_get_wan(struct flow_table *ft,
             if (entry->current_wan >= 0 && entry->current_wan < ft->wan_count)
                 cur_limit = ft->wan_window_sizes[entry->current_wan];
 
-
             if (cur_limit > 0 && entry->byte_count >= cur_limit) {
                 entry->byte_count = 0;
                 entry->current_wan = (entry->current_wan + 1) % ft->wan_count;

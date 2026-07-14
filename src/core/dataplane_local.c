@@ -4,9 +4,6 @@
 #include "../../inc/core/forwarder_crypto_runtime.h"
 
 #include "../../inc/crypto/crypto_layer2.h"
-#include "../../inc/crypto/crypto_layer3.h"
-#include "../../inc/crypto/crypto_layer4.h"
-#include "../../inc/crypto/crypto_policy_utils.h"
 #include "../../inc/core/fragment.h"
 #include "../../inc/core/crypto_route.h"
 
@@ -15,7 +12,6 @@
 static int push_to_wan(struct forwarder *fwd, struct ne_packet *job, int wan_dp)
 {
     int wi = dp_crypto_current_worker_idx();
-
     job->dir = NE_DIR_WAN;
     job->wan_idx = (uint8_t)wan_dp;
     return dp_ring_push(fwd, &fwd->mid_to_wan[wan_dp][wi], job);
@@ -46,50 +42,33 @@ static int push_split_to_wan(struct forwarder *fwd, struct ne_packet *job,
     return 0;
 }
 
-static int encrypt_to_wan(struct forwarder *fwd, struct ne_packet *job,
-                          const struct crypto_policy *cp, int wan_dp,
-                          struct packet_crypto_ctx *pctx,
-                          uint32_t src_ip, uint32_t dst_ip,
-                          uint16_t src_port, uint16_t dst_port, uint8_t proto,
-                          int flow_ok)
+static int encrypt_to_wan(struct forwarder *fwd, struct ne_packet *job, int wan_dp,
+                          struct packet_crypto_ctx *pctx)
 {
     uint8_t *pkt = ne_packet_data(&fwd->pair, job->addr);
     uint32_t len = job->len;
     uint8_t f2[4096];
     uint32_t l1 = 0, l2 = 0;
 
-    if (cp->action == POLICY_ACTION_ENCRYPT_L2 && frag_need_split_l2(len)) {
+    if (frag_need_split_l2(len)) {
         if (frag_split_and_encrypt_l2(pctx, pkt, len, fwd->pair.frame_size, &l1,
                                       f2, fwd->pair.frame_size, &l2) != 0)
             return -1;
-    } else if (cp->action == POLICY_ACTION_ENCRYPT_L3 && frag_need_split(len)) {
-        if (frag_split_and_encrypt(pctx, pkt, len, fwd->pair.frame_size, &l1,
-                                   f2, fwd->pair.frame_size, &l2) != 0)
+        if (dp_apply_wan_l2(pkt, l1, fwd->wans[wan_dp].dst_mac, fwd->wans[wan_dp].src_mac) != 0 ||
+            dp_apply_wan_l2(f2, l2, fwd->wans[wan_dp].dst_mac, fwd->wans[wan_dp].src_mac) != 0)
             return -1;
-    } else if (cp->action == POLICY_ACTION_ENCRYPT_L4 && frag_need_split_l4(len)) {
-        if (frag_split_and_encrypt_l4(pctx, pkt, len, fwd->pair.frame_size, &l1,
-                                      f2, fwd->pair.frame_size, &l2) != 0)
+        if (push_split_to_wan(fwd, job, l1, f2, l2, wan_dp) != 0)
             return -1;
-    } else {
-        int n = -1;
-        if (cp->action == POLICY_ACTION_ENCRYPT_L2)
-            n = crypto_layer2_encrypt(pctx, pkt, len);
-        else if (cp->action == POLICY_ACTION_ENCRYPT_L3)
-            n = crypto_layer3_encrypt(pctx, pkt, len);
-        else if (cp->action == POLICY_ACTION_ENCRYPT_L4)
-            n = crypto_layer4_encrypt(pctx, pkt, len);
+        return 1;
+    }
+
+    {
+        int n = crypto_layer2_encrypt(pctx, pkt, len);
         if (n < 0)
             return -1;
         job->len = (uint32_t)n;
         return 0;
     }
-
-    if (dp_apply_wan_l2(pkt, l1, fwd->wans[wan_dp].dst_mac, fwd->wans[wan_dp].src_mac) != 0 ||
-        dp_apply_wan_l2(f2, l2, fwd->wans[wan_dp].dst_mac, fwd->wans[wan_dp].src_mac) != 0)
-        return -1;
-    if (push_split_to_wan(fwd, job, l1, f2, l2, wan_dp) != 0)
-        return -1;
-    return 1;
 }
 
 static int pick_profile_policy(struct forwarder *fwd, int local_idx, int flow_ok,
@@ -143,7 +122,6 @@ void dataplane_process_local(struct forwarder *fwd, struct ne_packet job)
     int profile_idx;
     const struct crypto_policy *cp;
     int wan_dp;
-    int pi;
     struct packet_crypto_ctx *pctx;
     int enc;
 
@@ -162,20 +140,13 @@ void dataplane_process_local(struct forwarder *fwd, struct ne_packet job)
         (void)push_to_wan(fwd, &job, wan_dp);
         return;
     }
-    if (!fwd->cfg->crypto_enabled)
+    if (cp->action != POLICY_ACTION_ENCRYPT_L2 || !fwd->cfg->crypto_enabled)
         goto drop;
 
-    pi = (int)(cp - fwd->cfg->policies);
-    if (pi < 0 || pi >= MAX_CRYPTO_POLICIES || !fwd_crypto_policy_ready(pi))
-        goto drop;
-    pctx = fwd_crypto_policy_ctx(pi);
+    pctx = fwd_crypto_shared_ctx();
     if (!pctx)
         goto drop;
-    pctx->profile_id = fwd->cfg->profiles[profile_idx].id;
-    pctx->policy_id = (cp->crypto_mode == CRYPTO_MODE_PQC) ? cp->db_id : cp->id;
-    crypto_apply_from_policy(cp);
-    enc = encrypt_to_wan(fwd, &job, cp, wan_dp, pctx,
-                         src_ip, dst_ip, src_port, dst_port, proto, flow_ok);
+    enc = encrypt_to_wan(fwd, &job, wan_dp, pctx);
     if (enc < 0)
         goto drop;
     if (enc > 0)

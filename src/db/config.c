@@ -1,4 +1,5 @@
 #include "../../inc/core/config.h"
+#include "../../inc/crypto/ne_crypto_key.h"
 #include <errno.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -444,4 +445,16 @@ int parse_ip_cidr_pub(const char *str, uint32_t *ip, uint32_t *netmask, uint32_t
 
 int parse_hex_bytes_pub(const char *str, uint8_t *out, int expected_len) {
     return parse_hex_bytes(str, out, expected_len);
+}
+
+int config_fill_fixed_aes256_key(uint8_t *out)
+{
+    if (!out)
+        return -1;
+    memset(out, 0, AES_KEY_LEN);
+    if (parse_hex_bytes(NE_FIXED_KEY_HEX, out, AES_KEY_LEN) != 0) {
+        fprintf(stderr, "[CRYPTO] invalid NE_FIXED_KEY_HEX (need 64 hex chars)\n");
+        return -1;
+    }
+    return 0;
 }

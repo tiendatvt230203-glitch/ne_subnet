@@ -14,7 +14,6 @@ int forwarder_queue_profile_iface_xdp(struct forwarder *fwd, struct app_config *
                                       enum profile_iface_xdp_reload_mode mode,
                                       int trigger_profile_id);
 
-/* Called from middle core while holding forwarder runtime lock. */
 int fwd_reload_apply_if_pending(void);
 
 void fwd_reload_shutdown(void);

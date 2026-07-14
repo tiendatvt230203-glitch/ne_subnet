@@ -13,8 +13,6 @@
 #include <stdio.h>
 #include <string.h>
 
-/* --- config ifname helpers --- */
-
 void profile_iface_xdp_prepare_init(const struct app_config *cfg)
 {
     if (!cfg)
@@ -24,8 +22,6 @@ void profile_iface_xdp_prepare_init(const struct app_config *cfg)
     interface_ip_xdp_off_config(cfg);
     interface_reset_redirect_maps();
 }
-
-/* --- ifname / profile helpers --- */
 
 static int cfg_has_wan_ifname(const struct app_config *cfg, const char *ifname)
 {
@@ -249,8 +245,6 @@ int profile_iface_xdp_is_add_only(const struct app_config *old, const struct app
     return cfg_has_iface_addition(old, new) && !cfg_has_iface_removal(old, new);
 }
 
-/* --- BPF / XDP bind --- */
-
 static int profile_iface_ifindex(const char *ifname, const char *role)
 {
     unsigned int idx;
@@ -429,8 +423,6 @@ int profile_iface_xdp_attach_init(struct ne_pair *p, const struct app_config *cf
     return 0;
 }
 
-/* --- forwarder slot helpers --- */
-
 static void init_fwd_local_meta(struct forwarder *fwd, int li,
                                 const struct app_config *cfg, int cfg_local_idx)
 {
@@ -464,7 +456,6 @@ struct profile_attach_sess {
 
 static void fwd_reconcile_iface_counts(struct forwarder *fwd);
 
-/* Detach LAN rows owned by trigger profile when they leave merged config. */
 static int detach_profile_lan_rows(struct forwarder *fwd, const struct app_config *new_cfg,
                                    const struct app_config *old_cfg, int trigger_profile_id)
 {
@@ -497,7 +488,6 @@ static int detach_profile_lan_rows(struct forwarder *fwd, const struct app_confi
     return 0;
 }
 
-/* Detach WAN rows owned by trigger profile when they leave merged config. */
 static int detach_profile_wan_rows(struct forwarder *fwd, const struct app_config *new_cfg,
                                    const struct app_config *old_cfg, int trigger_profile_id)
 {
@@ -551,7 +541,6 @@ static void profile_attach_sess_rollback(struct forwarder *fwd, struct profile_a
     fwd_reconcile_iface_counts(fwd);
 }
 
-/* ADD: LAN rows from trigger profile only (one profile per interface). */
 static void attach_profile_lan_rows(struct forwarder *fwd, const struct app_config *new_cfg,
                                     int trigger_profile_id, struct profile_attach_sess *sess)
 {
@@ -621,7 +610,6 @@ static void attach_profile_lan_rows(struct forwarder *fwd, const struct app_conf
     }
 }
 
-/* ADD: dataplane WAN rows from trigger profile only. */
 static void attach_profile_wan_rows(struct forwarder *fwd, const struct app_config *new_cfg,
                                     int trigger_profile_id, struct profile_attach_sess *sess)
 {

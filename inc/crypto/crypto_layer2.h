@@ -8,12 +8,10 @@
 #define CRYPTO_L2_FRAG_TAG_SIZE  4
 #define CRYPTO_L2_FRAG_MAGIC     0x5B
 
-/* Byte 12-13: NE_L2_FAKE_ETHERTYPE; byte 14: policy_id; byte 15: core_id; then nonce. */
-#define CRYPTO_L2_POLICY_OFF     ETH_HEADER_SIZE
-#define CRYPTO_L2_POLICY_LEN     1
-#define CRYPTO_L2_CORE_ID_OFF    (CRYPTO_L2_POLICY_OFF + CRYPTO_L2_POLICY_LEN)
+#define CRYPTO_L2_CORE_ID_OFF    ETH_HEADER_SIZE
 #define CRYPTO_L2_CORE_ID_LEN    1
 #define CRYPTO_L2_NONCE_OFF      (CRYPTO_L2_CORE_ID_OFF + CRYPTO_L2_CORE_ID_LEN)
+#define CRYPTO_L2_NONCE_LEN      PACKET_CRYPTO_NONCE_BYTES
 
 void crypto_layer2_bind_worker_idx(uint8_t worker_idx);
 uint8_t crypto_layer2_worker_idx(void);

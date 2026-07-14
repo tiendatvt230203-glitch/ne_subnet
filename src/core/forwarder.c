@@ -9,7 +9,6 @@
 #include "../../inc/core/main_diag.h"
 #include "../../inc/core/interface.h"
 #include "../../inc/core/profile_iface_xdp.h"
-#include "../../inc/crypto/pqc_l2_handshake.h"
 
 #include <net/if.h>
 #include <pthread.h>
@@ -362,8 +361,6 @@ int forwarder_init(struct forwarder *fwd, struct app_config *cfg)
     fwd_crypto_reset_on_init();
     if (fwd_crypto_ensure_profile_slots(cfg) != 0)
         return -1;
-
-    pqc_handshake_start_all_profiles(cfg);
 
     if (ne_pair_open(&fwd->pair, cfg) != 0)
         return -1;

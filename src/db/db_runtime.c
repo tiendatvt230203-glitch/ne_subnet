@@ -128,7 +128,6 @@ static int find_wan_by_ifname(const struct app_config *cfg, const char *ifname) 
     return -1;
 }
 
-/* Return owning profile id if LAN index already bound to another profile. */
 static int lan_owner_profile(const struct app_config *cfg, int local_idx, int skip_profile_id)
 {
     return config_local_owner_profile(cfg, local_idx, skip_profile_id);
@@ -349,14 +348,17 @@ int build_merged_config(struct app_config *out_cfg, const int *ids, int id_count
             return -1;
     }
 
-    merged.crypto_enabled = (merged.policy_count > 0) ? 1 : 0;
+    merged.crypto_enabled = 0;
+    for (int i = 0; i < merged.policy_count; i++) {
+        if (merged.policies[i].action == POLICY_ACTION_ENCRYPT_L2) {
+            merged.crypto_enabled = 1;
+            break;
+        }
+    }
     if (merged.crypto_enabled) {
-        merged.encrypt_layer = 3;
-        merged.fake_protocol = 99;
         merged.fake_ethertype_ipv4 = (uint16_t)NE_L2_FAKE_ETHERTYPE;
-        merged.crypto_mode = merged.policies[0].crypto_mode;
-        merged.aes_bits = merged.policies[0].aes_bits;
-        memcpy(merged.crypto_key, merged.policies[0].key, sizeof(merged.crypto_key));
+        if (config_fill_fixed_aes256_key(merged.crypto_key) != 0)
+            return -1;
     }
 
     if (config_validate(&merged) != 0)

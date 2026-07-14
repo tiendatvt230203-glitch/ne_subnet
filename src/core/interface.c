@@ -296,7 +296,6 @@ void ne_ring_destroy(struct ne_ring *r)
     memset(r, 0, sizeof(*r));
 }
 
-// Push gói tin đi vào ring (muilti core push)
 int ne_ring_try_push(struct ne_ring *r, const struct ne_packet *pkt)
 {
     uint32_t head, tail;
@@ -317,7 +316,6 @@ int ne_ring_try_push(struct ne_ring *r, const struct ne_packet *pkt)
     return 0;
 }
 
-// Pop gói tin đi ra khỏi ring
 int ne_ring_try_pop(struct ne_ring *r, struct ne_packet *pkt)
 {
     uint32_t tail, head;
@@ -329,7 +327,7 @@ int ne_ring_try_pop(struct ne_ring *r, struct ne_packet *pkt)
         pthread_spin_lock(&r->pop_lock);
     tail = __atomic_load_n(&r->tail, __ATOMIC_RELAXED);
     head = __atomic_load_n(&r->head, __ATOMIC_ACQUIRE);
-    if (tail == head) { // ring trống
+    if (tail == head) { 
         if (r->mpsc_pop)
             pthread_spin_unlock(&r->pop_lock);
         return -1;
@@ -734,7 +732,7 @@ void ne_pair_unplumb_wan_dp(struct ne_pair *p, int dp_slot)
         }
     }
 }
-// RX
+
 static int recv_queue(struct ne_xsk_queue *slot, struct ne_packet *out, uint32_t max,
                       uint8_t dir, uint8_t wan_idx, uint8_t local_idx)
 {
@@ -829,7 +827,6 @@ int ne_recv_wan(struct ne_pair *p, struct ne_packet *out, uint32_t max)
     return ne_recv_wan_slot(p, 0, out, max);
 }
 
-
 void ne_recv_release_local_slot(struct ne_pair *p, int rx_slot)
 {
     if (!p || rx_slot < 0 || rx_slot >= (int)NE_RX_LAN_SLOTS)
@@ -878,8 +875,6 @@ void ne_recv_release_wan(struct ne_pair *p)
         ne_recv_release_wan_slot(p, s);
 }
 
-
-// CQ
 static void drain_cq_queue(struct ne_xsk_queue *slot, struct ne_pool *pool)
 {
     uint64_t addrs[NE_BATCH_SIZE];
@@ -1008,7 +1003,6 @@ void ne_refill_fq_wan(struct ne_pair *p)
         ne_refill_fq_wan_slot(p, s);
 }
 
-// TX
 static int tx_drain_queue(struct ne_xsk_queue *slot, struct ne_ring *src, uint32_t max_frame,
                           uint64_t *tx_no_free)
 {   
@@ -1054,7 +1048,6 @@ static int tx_drain_queue(struct ne_xsk_queue *slot, struct ne_ring *src, uint32
     }
     return (int)popped;
 }
-
 
 static int tx_drain_iface_ring(struct ne_iface *iface, struct ne_ring *src, uint32_t max_frame,
                                int tx_slot)

@@ -3,6 +3,7 @@ DROP TABLE IF EXISTS ne_lan CASCADE;
 DROP TABLE IF EXISTS ne_wan CASCADE;
 DROP TABLE IF EXISTS ne_profiles CASCADE;
 DROP TABLE IF EXISTS pqc CASCADE;
+DROP TABLE IF EXISTS pqc_identities CASCADE;
 
 DROP TYPE IF EXISTS encryption_action_enum CASCADE;
 DROP TYPE IF EXISTS encryption_protocol_enum CASCADE;
@@ -10,19 +11,11 @@ DROP TYPE IF EXISTS encryption_method_enum CASCADE;
 
 DROP FUNCTION IF EXISTS is_valid_ip(text) CASCADE;
 
-CREATE TYPE encryption_action_enum AS ENUM ('L2', 'L3', 'L4', 'bypass');
+CREATE TYPE encryption_action_enum AS ENUM ('L2', 'bypass');
 
 CREATE TYPE encryption_protocol_enum AS ENUM ('tcp', 'udp', 'tcp/udp', 'icmp', 'ospf');
 
-CREATE TYPE encryption_method_enum AS ENUM (
-    'aes-gcm-128',
-    'aes-gcm-256',
-    'aes-ctr-128',
-    'aes-ctr-256',
-    'pqc-gcm'
-);
-
-CREATE OR REPLACE FUNCTION is_valid_ip(txt text) 
+CREATE OR REPLACE FUNCTION is_valid_ip(txt text)
 RETURNS boolean AS $$
 BEGIN
     PERFORM txt::inet;
@@ -31,11 +24,6 @@ EXCEPTION WHEN OTHERS THEN
     RETURN FALSE;
 END;
 $$ LANGUAGE plpgsql IMMUTABLE;
-
-CREATE TABLE pqc (
-    id              SERIAL PRIMARY KEY,
-    encryption_key  TEXT     NULL
-);
 
 CREATE TABLE ne_profiles (
     id              SERIAL PRIMARY KEY,
@@ -50,8 +38,6 @@ CREATE TABLE ne_profiles (
     created_by      VARCHAR(100)    NULL,
     updated_at      TIMESTAMP       NULL,
     updated_by      VARCHAR(100)    NULL,
-
-
     CONSTRAINT uq_encryption_profile_name UNIQUE (name)
 );
 
@@ -69,13 +55,10 @@ CREATE TABLE ne_policies (
     invert_dst_ip   BOOLEAN         NOT NULL DEFAULT FALSE,
     src_port        TEXT[]          NULL,
     dst_port        TEXT[]          NULL,
-    method          encryption_method_enum   NULL,
-    encryption_key  VARCHAR(512)    NULL,
     created_at      TIMESTAMP       NOT NULL DEFAULT NOW(),
     created_by      VARCHAR(100)    NULL,
     updated_at      TIMESTAMP       NULL,
     updated_by      VARCHAR(100)    NULL,
-
     CONSTRAINT uq_encryption_profile_priority UNIQUE (profile_id, priority)
 );
 
@@ -111,12 +94,4 @@ CREATE TABLE ne_wan (
     created_by      VARCHAR(100)    NULL,
     updated_at      TIMESTAMP       NULL,
     updated_by      VARCHAR(100)    NULL
-);
-
-CREATE TABLE IF NOT EXISTS pqc_identities (
-    policy_id INT PRIMARY KEY REFERENCES ne_policies(id) ON DELETE CASCADE,
-    local_identity_fingerprint VARCHAR(16) NOT NULL,
-    peer_pub TEXT NOT NULL,
-    peer_fingerprint VARCHAR(16),
-    is_initiator BOOLEAN NOT NULL DEFAULT TRUE
 );

@@ -8,11 +8,6 @@
 #define MAC_LEN 6
 #define AES_KEY_LEN 32
 
-#define CRYPTO_MODE_CTR  0
-#define CRYPTO_MODE_GCM  1
-#define CRYPTO_MODE_PQC 2
-#define CRYPTO_MODE_PQC_GCM 2
-
 #define WAN_REORDER_WINDOW_KB   10240
 #define MAX_PROFILES 32
 #define MAX_PROFILE_INTERFACES 16
@@ -26,9 +21,7 @@
 
 enum policy_action {
     POLICY_ACTION_BYPASS = 0,
-    POLICY_ACTION_ENCRYPT_L2 = 2,
-    POLICY_ACTION_ENCRYPT_L3 = 3,
-    POLICY_ACTION_ENCRYPT_L4 = 4
+    POLICY_ACTION_ENCRYPT_L2 = 2
 };
 
 struct crypto_policy {
@@ -49,9 +42,6 @@ struct crypto_policy {
     uint32_t src_mask;
     uint32_t dst_net;
     uint32_t dst_mask;
-    int crypto_mode;
-    int aes_bits;
-    uint8_t key[AES_KEY_LEN];
 };
 
 struct profile_config {
@@ -65,12 +55,6 @@ struct profile_config {
     int wan_count;
     int policy_indices[MAX_CRYPTO_POLICIES];
     int policy_count;
-    char local_identity_fingerprint[16];
-    char peer_fingerprint[16];
-    int pqc_is_initiator;
-    int has_pqc_identity;
-#define PQC_PEER_PUB_MAX 8192
-    char pqc_peer_pub[PQC_PEER_PUB_MAX];
 };
 
 struct local_config {
@@ -83,11 +67,11 @@ struct local_config {
 
 struct wan_config {
     char ifname[IF_NAMESIZE];
-    uint32_t dst_ip;      
+    uint32_t dst_ip;
     uint8_t src_mac[MAC_LEN];
     uint8_t dst_mac[MAC_LEN];
     uint32_t window_size;
-    int dataplane; /* 0 = có dst_ip (peer IP), chỉ PQC handshake; 1 = L2 traffic (enp7/enp8) */
+    int dataplane;
 };
 
 struct app_config {
@@ -102,11 +86,7 @@ struct app_config {
 
     int crypto_enabled;
     uint8_t crypto_key[AES_KEY_LEN];
-    int encrypt_layer;
     uint16_t fake_ethertype_ipv4;
-    uint8_t fake_protocol;
-    int crypto_mode;
-    int aes_bits;
     struct profile_config profiles[MAX_PROFILES];
     int profile_count;
     struct crypto_policy policies[MAX_CRYPTO_POLICIES];
@@ -155,6 +135,7 @@ static inline int config_wan_dp_to_cfg(const struct app_config *cfg, int dp_idx)
 int parse_mac(const char *str, uint8_t *mac);
 int parse_ip_cidr_pub(const char *str, uint32_t *ip, uint32_t *netmask, uint32_t *network);
 int parse_hex_bytes_pub(const char *str, uint8_t *out, int expected_len);
+int config_fill_fixed_aes256_key(uint8_t *out);
 int config_find_local_for_ip(struct app_config *cfg, uint32_t dest_ip);
 int config_validate(struct app_config *cfg);
 int config_local_ifname_in_cfg(const struct app_config *cfg, const char *ifname);

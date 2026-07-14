@@ -1,10 +1,11 @@
 CC     = gcc
 CLANG  = clang
 
-# frag_table x MAX_PROFILES x NE_CRYPTO_WORKERS exceeds ~2GiB .bss; medium model
-# avoids "relocation truncated to fit: R_X86_64_PC32 against .bss" at link time.
 CFLAGS = -D_GNU_SOURCE -I. -Iinc -Iinc/core -Iinc/crypto -Iinc/db -I./include -Wall -O2 -mcmodel=medium $(shell pg_config --includedir 2>/dev/null | xargs -I{} echo -I{})
-LDFLAGS = -L./lib -Wl,-rpath,'$$ORIGIN/../lib' -lxdp -lbpf -lelf -lz -lpthread -lssl -lcrypto -lpq -lscrypt
+PG_LIBDIR := $(shell pg_config --libdir 2>/dev/null || echo /usr/lib/x86_64-linux-gnu)
+LDFLAGS = -Wl,-rpath,'$$ORIGIN/../lib' \
+          ./lib/libxdp.so -lbpf -lelf -lz -lpthread -lssl -lcrypto \
+          $(PG_LIBDIR)/libpq.so
 
 BPF_CFLAGS     = -O2 -target bpf -g
 KERNEL_HEADERS = /usr/include
@@ -26,15 +27,8 @@ APP_SRC = main.c \
           src/core/dataplane_local.c \
           src/core/dataplane_wan.c \
           src/core/local_hwaddr.c \
-          src/crypto/crypto_policy_utils.c \
-          src/crypto/crypto_dispatch.c \
           src/crypto/packet_crypto.c \
-          src/crypto/traffic_crypto.c \
           src/crypto/crypto_layer2.c \
-          src/crypto/crypto_layer3.c \
-          src/crypto/crypto_layer4.c \
-          src/crypto/pqc_handshake.c \
-          src/crypto/pqc_l2_handshake.c \
           src/core/flow_table.c \
           src/core/fragment.c
 APP_OBJ = $(APP_SRC:.c=.o)
